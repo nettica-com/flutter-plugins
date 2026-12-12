@@ -10,6 +10,7 @@
 #include <memory>
 #include <sstream>
 #include <algorithm>
+#include <vector>
 
 namespace {
 
@@ -76,6 +77,56 @@ namespace {
         }
 
         return ret;
+    }
+
+    bool IsAbsolutePath(const std::wstring &text) {
+        const auto is_separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+        if (text.size() < 3) {
+            return false;
+        }
+        if (text[0] == L'\\' && text[1] == L'\\') {
+            return true;
+        }
+        return ((text[0] >= L'A' && text[0] <= L'Z') || (text[0] >= L'a' && text[0] <= L'z')) &&
+               text[1] == L':' && is_separator(text[2]);
+    }
+
+    // The paths in the drag's plain text, or none unless every line is one.
+    //
+    // VS Code lists its whole selection only here. The CF_HDROP it offers is a
+    // promise to download one file, which Chromium's GetData refuses unless the
+    // target is asynchronous.
+    //
+    // Never touches the paths: this runs while the drag is only passing over,
+    // and checking a network one would block both apps.
+    std::vector<std::wstring> PathsFromText(IDataObject *data_object) {
+        FORMATETC format = {CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM medium = {};
+        if (data_object == nullptr || data_object->GetData(&format, &medium) != S_OK) {
+            return {};
+        }
+        std::wstring text;
+        if (auto *data = static_cast<const wchar_t *>(GlobalLock(medium.hGlobal))) {
+            text.assign(data, wcsnlen(data, GlobalSize(medium.hGlobal) / sizeof(wchar_t)));
+            GlobalUnlock(medium.hGlobal);
+        }
+        ReleaseStgMedium(&medium);
+
+        std::vector<std::wstring> paths;
+        std::wstringstream lines(text);
+        for (std::wstring line; std::getline(lines, line);) {
+            if (!line.empty() && line.back() == L'\r') {
+                line.pop_back();
+            }
+            if (line.empty()) {
+                continue;
+            }
+            if (!IsAbsolutePath(line)) {
+                return {};
+            }
+            paths.push_back(line);
+        }
+        return paths;
     }
 
 
@@ -207,7 +258,8 @@ namespace {
 
     HRESULT DesktopDropTarget::DragEnter(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
         FORMATETC fmtetc = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        can_accept_drop_ = pDataObj != nullptr && pDataObj->QueryGetData(&fmtetc) == S_OK;
+        can_accept_drop_ = pDataObj != nullptr &&
+                           (pDataObj->QueryGetData(&fmtetc) == S_OK || !PathsFromText(pDataObj).empty());
         ApplyDropEffect(pdwEffect);
 
         POINT point = {pt.x, pt.y};
@@ -261,7 +313,9 @@ namespace {
         FORMATETC fmtetc = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         STGMEDIUM stgmed;
 
-        can_accept_drop_ = pDataObj != nullptr && pDataObj->QueryGetData(&fmtetc) == S_OK;
+        const auto text_paths = PathsFromText(pDataObj);
+        can_accept_drop_ = pDataObj != nullptr &&
+                           (pDataObj->QueryGetData(&fmtetc) == S_OK || !text_paths.empty());
         // Report the effect actually performed, so the source doesn't treat the
         // drop as a move or a link.
         ApplyDropEffect(pdwEffect);
@@ -293,6 +347,11 @@ namespace {
 
                 // release the data using the COM API
                 ReleaseStgMedium(&stgmed);
+            }
+            if (list.empty()) {
+                for (const auto &path : text_paths) {
+                    list.push_back(flutter::EncodableValue(ws2s(path)));
+                }
             }
         }
         channel_->InvokeMethod("performOperation", std::make_unique<flutter::EncodableValue>(list));

@@ -123,6 +123,13 @@ class DropTarget: NSView {
     return providerQueue
   }()
 
+  /// The paths in the drag's plain text, or none unless every line is one.
+  private func pathsFromText(_ pasteboard: NSPasteboard) -> [String] {
+    guard let text = pasteboard.string(forType: .string) else { return [] }
+    let lines = text.split(whereSeparator: { $0.isNewline }).map(String.init)
+    return lines.allSatisfy({ $0.hasPrefix("/") }) ? lines : []
+  }
+
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let pb = sender.draggingPasteboard
     let dest = uniqueDropDestination()
@@ -190,7 +197,15 @@ class DropTarget: NSView {
       }
     }
 
+    // VS Code hands over only the first file of a selection, but lists every
+    // path as text. Those come without sandbox access, so their bookmark is null
+    // unless the app already has it, and the app has to ask for the rest.
+    let listed = pathsFromText(pb)
+
     group.notify(queue: .main) {
+      if listed.count > items.count {
+        listed.forEach { push(url: URL(fileURLWithPath: $0), fromPromise: false) }
+      }
       self.channel.invokeMethod("performOperation_macos", arguments: items)
     }
     return true
