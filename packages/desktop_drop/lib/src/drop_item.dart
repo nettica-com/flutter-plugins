@@ -102,3 +102,35 @@ class DropItemDirectory extends DropItem {
     super.fromPromise,
   }) : super.fromData();
 }
+
+/// A file or folder dropped on iOS, where what was dropped arrives only after
+/// the drop: after a download, when it was still in iCloud.
+///
+/// [path] is empty. Await [loaded] for the [DropItemFile] or
+/// [DropItemDirectory] to read. It is a copy in the app's cache folder, under
+/// `desktop_drop` in a folder of its own, and the app's to move or delete. What
+/// the app leaves there goes on a later launch.
+class DropItemPromise extends DropItem {
+  DropItemPromise({
+    required String name,
+    required this.isDirectory,
+    required Future<DropItem?> Function() load,
+  })  : _name = name,
+        _load = load,
+        super('', fromPromise: true);
+
+  final String _name;
+  final Future<DropItem?> Function() _load;
+
+  /// Whether the source app offered a folder.
+  final bool isDirectory;
+
+  /// What the source app suggests calling it, often without an extension. May
+  /// be empty.
+  @override
+  String get name => _name;
+
+  /// The item once it has arrived, or null if the user canceled. Fails with a
+  /// `PlatformException` if the source app could not provide it.
+  late final Future<DropItem?> loaded = _load();
+}

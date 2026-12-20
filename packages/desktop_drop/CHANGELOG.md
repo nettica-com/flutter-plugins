@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* [iOS] Receive files and folders dragged in from another app. They arrive after the drop, as `DropItemPromise`: await its `loaded`
+
 ## 0.8.4
 
 * fix: use builtInKotlin property to conditionally apply KGP [#500](https://github.com/MixinNetwork/flutter-plugins/pull/500)

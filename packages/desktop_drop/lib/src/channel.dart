@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dbus/dbus.dart';
 import 'package:desktop_drop/src/drop_item.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:universal_platform/universal_platform.dart';
@@ -24,6 +26,14 @@ class DesktopDrop {
 
   Offset? _offset;
 
+  /// The [DropTarget]s the drag is over.
+  final _hovered = <Object>{};
+
+  @internal
+  void setHovered(Object target, bool hovered) {
+    hovered ? _hovered.add(target) : _hovered.remove(target);
+  }
+
   void init() {
     if (_inited) {
       return;
@@ -36,6 +46,16 @@ class DesktopDrop {
         debugPrint('_handleMethodChannel: $e $s');
       }
     });
+    if (UniversalPlatform.isIOS) unawaited(_attach());
+  }
+
+  Future<void> _attach() async {
+    try {
+      final attached = await _channel.invokeMethod<bool>('attach');
+      if (attached != true) debugPrint('desktop_drop: no view to attach to');
+    } catch (e) {
+      debugPrint('desktop_drop: attach failed: $e');
+    }
   }
 
   /// macOS: Attempt to start security-scoped access for a bookmarked URL.
@@ -71,24 +91,26 @@ class DesktopDrop {
     return result;
   }
 
-  Future<void> _handleMethodChannel(MethodCall call) async {
+  /// For a drag's progress, answers whether a [DropTarget] would take it. Only
+  /// iOS asks.
+  Future<bool?> _handleMethodChannel(MethodCall call) async {
     switch (call.method) {
       case "entered":
         final position = (call.arguments as List).cast<double>();
         _offset = Offset(position[0], position[1]);
         _notifyEvent(DropEnterEvent(location: _offset!));
-        break;
+        return _hovered.isNotEmpty;
       case "updated":
         if (_offset == null && UniversalPlatform.isLinux) {
           final position = (call.arguments as List).cast<double>();
           _offset = Offset(position[0], position[1]);
           _notifyEvent(DropEnterEvent(location: _offset!));
-          return;
+          return null;
         }
         final position = (call.arguments as List).cast<double>();
         _offset = Offset(position[0], position[1]);
         _notifyEvent(DropUpdateEvent(location: _offset!));
-        break;
+        return _hovered.isNotEmpty;
       case "exited":
         _notifyEvent(DropExitEvent(location: _offset ?? Offset.zero));
         _offset = null;
@@ -131,6 +153,25 @@ class DesktopDrop {
         );
         _offset = null;
         break;
+
+      case "performOperation_ios":
+        final taken = _hovered.isNotEmpty;
+        final items = (call.arguments as List).cast<Map>();
+        _notifyEvent(
+          DropDoneEvent(
+            location: _offset ?? Offset.zero,
+            files: [
+              for (final item in items)
+                DropItemPromise(
+                  name: item['name'] as String,
+                  isDirectory: item['isDirectory'] as bool,
+                  load: () => _loadItem(item['id'] as int),
+                ),
+            ],
+          ),
+        );
+        _offset = null;
+        return taken;
 
       case "performOperation_linux":
         // gtk notify 'exit' before 'performOperation'.
@@ -189,6 +230,19 @@ class DesktopDrop {
       default:
         throw UnimplementedError('${call.method} not implement.');
     }
+    return null;
+  }
+
+  Future<DropItem?> _loadItem(int id) async {
+    final loaded = await _channel.invokeMapMethod<String, Object?>(
+      'loadItem',
+      id,
+    );
+    if (loaded == null) return null;
+    final path = loaded['path'] as String;
+    return loaded['isDirectory'] == true
+        ? DropItemDirectory(path, const [], fromPromise: true)
+        : DropItemFile(path, fromPromise: true);
   }
 
   /// Resolves an XDG FileTransfer portal key into document-portal paths.

@@ -6,7 +6,7 @@ homepage: https://github.com/MixinNetwork/flutter-plugins/tree/main/packages/des
 
 environment:
   sdk: ^3.5.0
-  flutter: ">=3.0.0"
+  flutter: ">=3.38.0"
 
 dependencies:
   dbus: ^0.7.10
@@ -26,6 +26,8 @@ dev_dependencies:
 flutter:
   plugin:
     platforms:
+      ios:
+        pluginClass: DesktopDropPlugin
       macos:
         pluginClass: DesktopDropPlugin
       linux:

@@ -208,6 +208,7 @@ class _DropTargetState extends State<DropTarget> {
   }) {
     assert(!debugRequiredStatus || _status != status);
     _status = status;
+    DesktopDrop.instance.setHovered(this, status != _DragTargetStatus.idle);
     final details = DropEventDetails(
       localPosition: localLocation,
       globalPosition: globalLocation,
@@ -230,6 +231,7 @@ class _DropTargetState extends State<DropTarget> {
     if (widget.enable) {
       DesktopDrop.instance.removeRawDropEventListener(_onDropEvent);
     }
+    DesktopDrop.instance.setHovered(this, false);
     super.dispose();
   }
 
